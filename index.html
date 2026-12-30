@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="color-scheme" content="light dark">
-<meta name="description" content="把 SRT 字幕按时间戳变成语音在线播放：默认《什么是涌现？》预生成语音同步高亮，也可上传任意 .srt 用内置 Piper 中文语音逐句朗读。">
+<meta name="description" content="把 SRT 字幕按时间戳变成语音在线播放：默认《什么是涌现？》预生成语音同步高亮，也可上传任意 .srt 用在线语音逐句朗读。">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Ccircle cx='32' cy='32' r='30' fill='%23c2410c'/%3E%3Cpath d='M26 20l18 12-18 12z' fill='%23fff'/%3E%3C/svg%3E">
 <title>SRT 时间戳语音播放器</title>
 <style>
@@ -56,39 +56,29 @@
   .upload-btn:active{background:var(--accent-soft)}
   .file-meta{margin-top:10px; font-size:14px; color:var(--muted); word-break:break-all}
   .file-meta b{color:var(--ink)}
-  .voice-row{margin-top:14px; display:flex; align-items:center; gap:10px; flex-wrap:wrap}
-  .voice-row[hidden]{display:none}
-  .voice-row label{font-size:14px; color:var(--muted)}
-  .voice-row select{
-    flex:1; min-width:180px; min-height:44px; font-size:15px; font-family:inherit;
-    background:var(--surface2); color:var(--ink); border:1px solid var(--line);
-    border-radius:10px; padding:8px 10px;
-  }
   .notice{margin-top:12px; border-radius:10px; padding:10px 12px; font-size:14px}
   .notice.warn{background:var(--warn-bg); color:var(--warn-ink)}
   .notice.err{background:var(--err-bg); color:var(--err-ink)}
   .notice[hidden]{display:none}
   .hint{font-size:13px; color:var(--muted); margin-top:10px}
-  .engine-box{margin-top:14px; border:1px solid var(--line); border-radius:12px; padding:12px; background:var(--surface2)}
-  .engine-box[hidden]{display:none}
-  .engine-status{font-size:14px; line-height:1.5; word-break:break-word}
-  .engine-status b{color:var(--accent)}
-  .progress{height:10px; border-radius:999px; background:var(--line); overflow:hidden; margin-top:10px}
-  .progress[hidden]{display:none}
-  .progress > div{height:100%; width:0; background:var(--accent); border-radius:999px; transition:width .25s ease}
-  @media (prefers-reduced-motion: reduce){ .progress > div{transition:none} }
-  .engine-btns{display:flex; gap:8px; margin-top:12px; flex-wrap:wrap}
-  .engine-btns button{
+  .online-box{margin-top:14px; border:1px solid var(--line); border-radius:12px; padding:12px; background:var(--surface2)}
+  .online-box[hidden]{display:none}
+  .online-status{font-size:14px; line-height:1.5; word-break:break-word}
+  .online-status b{color:var(--accent)}
+  .online-btns{display:flex; gap:8px; margin-top:12px; flex-wrap:wrap}
+  .online-btns button{
     flex:1 1 auto; min-height:48px; border-radius:12px; font-size:15px; font-weight:700;
     font-family:inherit; cursor:pointer; padding:10px 14px;
     border:1px solid var(--accent); background:var(--accent); color:var(--accent-ink);
   }
-  .engine-btns button.secondary{background:var(--surface); color:var(--accent)}
-  .engine-btns button:disabled{opacity:.45; cursor:default}
+  .online-btns button.secondary{background:var(--surface); color:var(--accent)}
+  .online-btns button:disabled{opacity:.45; cursor:default}
   .list-head{display:flex; justify-content:space-between; align-items:baseline; gap:12px; color:var(--muted); font-size:13px; padding:2px 2px 8px}
   #listTitle{overflow:hidden; text-overflow:ellipsis; white-space:nowrap}
   ol.cues{list-style:none; margin:0; padding:0; background:var(--surface); border:1px solid var(--line); border-radius:var(--radius); overflow:hidden}
-  ol.cues li{border-top:1px solid var(--line)}
+  /* 长字幕（400+ 句）只渲染可视区附近的行，屏外行跳过布局/绘制，
+     避免鸿蒙 WebView 滚动与高亮时整表重排卡死 */
+  ol.cues li{border-top:1px solid var(--line); content-visibility:auto; contain-intrinsic-size:auto 54px}
   ol.cues li:first-child{border-top:none}
   .cue{
     display:flex; gap:12px; align-items:flex-start; width:100%; text-align:left;
@@ -105,7 +95,8 @@
   .player{
     flex:0 0 auto; z-index:30;
     background:var(--bar-bg); border-top:1px solid var(--line);
-    backdrop-filter:blur(10px); -webkit-backdrop-filter:blur(10px);
+    /* 不用 backdrop-filter 毛玻璃：列表滚动时它在鸿蒙 WebView 上
+       每帧重绘整条底栏，是整页卡顿的常见来源，底色本身已近不透明 */
     padding:8px 16px calc(8px + max(env(safe-area-inset-bottom,0px), var(--bottom-padding,0px)));
   }
   .player-inner{max-width:760px; margin:0 auto}
@@ -153,29 +144,14 @@
     <label class="upload-btn" for="fileInput">选择 .srt 字幕文件</label>
     <input id="fileInput" type="file" accept=".srt,text/plain" hidden>
     <div class="file-meta" id="fileMeta">还没有选择文件。上传后会按字幕里的时间戳逐句朗读。</div>
-    <div class="voice-row">
-      <label for="engineSelect">朗读引擎</label>
-      <select id="engineSelect">
-        <option value="piper" selected>内置 Piper 中文语音（推荐）</option>
-        <option value="system">系统语音（若可用）</option>
-      </select>
-    </div>
-    <div class="engine-box" id="engineBox">
-      <div class="engine-status" id="engineStatus">内置语音引擎：<b>未下载</b>。首次下载约 92MB（中文女声模型），建议连 Wi-Fi；下载后会缓存在本机，之后打开不用重复下载。</div>
-      <div class="progress" id="engineProgress" hidden><div id="engineProgressBar"></div></div>
-      <div class="engine-btns">
-        <button id="enableEngineBtn" type="button">下载并启用内置语音</button>
-        <button id="testEngineBtn" type="button" class="secondary" disabled>试听一句</button>
+    <div class="online-box" id="onlineBox">
+      <div class="online-status" id="onlineStatus">在线语音：<b>无需下载</b>，上传字幕后点播放即逐句朗读。字幕文本会逐句发送到百度翻译服务器合成语音（失败时自动切 Google 兜底），敏感内容请勿上传。</div>
+      <div class="online-btns">
+        <button id="testOnlineBtn" type="button" class="secondary">试听在线语音</button>
       </div>
     </div>
-    <div class="voice-row" id="voiceRow" hidden>
-      <label for="voiceSelect">中文语音</label>
-      <select id="voiceSelect"><option value="">正在检测可用语音…</option></select>
-    </div>
-    <div class="notice warn" id="voiceWarn" hidden>这台设备上没有检测到中文语音，系统语音朗读可能没有声音或发音不对。建议改用上面的内置 Piper 语音。</div>
-    <div class="notice err" id="engineErr" hidden></div>
     <div class="notice err" id="parseErr" hidden></div>
-    <p class="hint" id="uploadHint">内置引擎在手机本地合成，不依赖系统语音包。播放时会提前合成后面 4 句排队；合成跟不上时时钟会暂停等它，不跳句。单句合成超时会自动跳过并重启引擎，不会一直卡住。</p>
+    <p class="hint" id="uploadHint">在线语音逐句合成：播放时提前加载后面 3 句，单句加载失败会自动重试并切 Google 兜底，仍失败就跳过这一句、时钟继续走，不会卡住。需要联网。</p>
   </section>
 
   <div class="list-head">
@@ -288,8 +264,49 @@ function rangeEnd(){
   return end;
 }
 
+/* 长列表分批渲染：上传 400+ 句时一次性建 400 个按钮并整表布局，
+   在鸿蒙 WebView 上会把主线程堵住数秒（看起来整页卡死）。
+   先同步渲染首屏 60 句，其余每帧补 80 句；点句用事件委托，
+   不给每句挂监听。跳转到尚未渲染的句子时同步补齐到该句。 */
+var renderGen = 0, renderedCount = 0;
+cueList.addEventListener("click", function(e){
+  var btn = e.target.closest ? e.target.closest("button.cue") : null;
+  if(!btn) return;
+  jumpToCue(parseInt(btn.getAttribute("data-idx"), 10));
+});
+function buildCueItem(cue, i){
+  var li = document.createElement("li");
+  var btn = document.createElement("button");
+  btn.className = "cue"; btn.type = "button";
+  btn.setAttribute("data-idx", i);
+  var t = document.createElement("span"); t.className = "t"; t.textContent = fmt(cue.start);
+  var x = document.createElement("span"); x.className = "x"; x.textContent = cue.text;
+  btn.appendChild(t); btn.appendChild(x);
+  li.appendChild(btn);
+  return li;
+}
+function renderCueChunk(gen, count){
+  if(gen !== renderGen) return;
+  var cues = activeCues();
+  var end = Math.min(cues.length, renderedCount + count);
+  if(end <= renderedCount) return;
+  var frag = document.createDocumentFragment();
+  for(var i = renderedCount; i < end; i++) frag.appendChild(buildCueItem(cues[i], i));
+  cueList.appendChild(frag);
+  renderedCount = end;
+  if(renderedCount < cues.length){
+    if(window.requestAnimationFrame) requestAnimationFrame(function(){ renderCueChunk(gen, 80); });
+    else setTimeout(function(){ renderCueChunk(gen, 80); }, 16);
+  }
+}
+function ensureCueRendered(idx){
+  if(idx < renderedCount) return;
+  renderCueChunk(renderGen, idx - renderedCount + 40);
+}
 function renderCues(){
   var cues = activeCues();
+  renderGen++;
+  renderedCount = 0;
   cueList.innerHTML = "";
   currentIdx = -1;
   seek.disabled = !cues.length;
@@ -298,23 +315,12 @@ function renderCues(){
   $("emptyState").hidden = cues.length > 0;
   cueList.style.display = cues.length ? "" : "none";
   $("listCount").textContent = cues.length ? ("共 " + cues.length + " 句 · " + fmt(rangeStart()) + "–" + fmt(rangeEnd())) : "";
-  var frag = document.createDocumentFragment();
-  cues.forEach(function(cue, i){
-    var li = document.createElement("li");
-    var btn = document.createElement("button");
-    btn.className = "cue"; btn.type = "button";
-    var t = document.createElement("span"); t.className = "t"; t.textContent = fmt(cue.start);
-    var x = document.createElement("span"); x.className = "x"; x.textContent = cue.text;
-    btn.appendChild(t); btn.appendChild(x);
-    btn.addEventListener("click", function(){ jumpToCue(i); });
-    li.appendChild(btn);
-    frag.appendChild(li);
-  });
-  cueList.appendChild(frag);
+  renderCueChunk(renderGen, 60);
 }
 
 function setCurrent(idx, scroll){
   if(idx === currentIdx) return;
+  if(idx >= 0) ensureCueRendered(idx);
   var items = cueList.children;
   if(currentIdx >= 0 && items[currentIdx]) items[currentIdx].classList.remove("current");
   currentIdx = idx;
@@ -350,12 +356,18 @@ function idxAtTime(t){
   return ans;
 }
 
+/* 时钟每 100ms 触发一次：只在显示值真的变化时才写 DOM，
+   避免手机主线程被无意义的文本/滑杆更新拖卡 */
+var lastTimeUi = { cur: "", total: "", seek: -1 };
 function updateTimes(t){
   var cues = activeCues();
-  $("curTime").textContent = fmt(cues.length ? t : 0);
-  $("totalTime").textContent = fmt(rangeEnd());
+  var cur = fmt(cues.length ? t : 0);
+  if(cur !== lastTimeUi.cur){ lastTimeUi.cur = cur; $("curTime").textContent = cur; }
+  var total = fmt(rangeEnd());
+  if(total !== lastTimeUi.total){ lastTimeUi.total = total; $("totalTime").textContent = total; }
   if(!seeking && cues.length && rangeEnd() > rangeStart()){
-    seek.value = Math.round((t - rangeStart()) / (rangeEnd() - rangeStart()) * 1000);
+    var v = Math.round((t - rangeStart()) / (rangeEnd() - rangeStart()) * 1000);
+    if(v !== lastTimeUi.seek){ lastTimeUi.seek = v; seek.value = v; }
   }
 }
 function setPlayIcon(playing){
@@ -408,57 +420,10 @@ audio.addEventListener("error", function(){
   if(mode === "pregen") nowLine.textContent = "语音文件加载失败，请检查网络后刷新";
 });
 
-/* 上传朗读模式：内置 Piper 引擎（默认）+ 系统语音备选，虚拟时钟按时间戳推进 */
-var synth = window.speechSynthesis || null;
-var engineMode = "piper";
+/* 上传朗读模式：只走在线语音（百度 TTS + Google 兜底，零下载、
+   无本地合成），虚拟时钟按时间戳推进。旧版的本地下载语音引擎已
+   彻底删除——它在鸿蒙 WebView 上会整页卡死。 */
 var clock = { playing: false, baseVirtual: 0, baseReal: 0, timer: null, lastSpoken: -1, started: false, waiting: false, waitingIdx: -1, waitingSince: 0 };
-
-/* 模型文件给重试机会：任一源卡住/失败自动再试，避免下载阶段假死。
-   注意 hf-mirror 的重定向响应没有 CORS 头，浏览器 fetch 会直接拦截，
-   不能当兜底源（2026-12-30 实测），所以模型与配置都重试 Hugging Face。 */
-var PIPER = {
-  modelUrls: [
-    "https://huggingface.co/diffusionstudio/piper-voices/resolve/main/zh/zh_CN/huayan/medium/zh_CN-huayan-medium.onnx",
-    "https://huggingface.co/diffusionstudio/piper-voices/resolve/main/zh/zh_CN/huayan/medium/zh_CN-huayan-medium.onnx"
-  ],
-  configUrls: [
-    "https://huggingface.co/diffusionstudio/piper-voices/resolve/main/zh/zh_CN/huayan/medium/zh_CN-huayan-medium.onnx.json",
-    "https://huggingface.co/diffusionstudio/piper-voices/resolve/main/zh/zh_CN/huayan/medium/zh_CN-huayan-medium.onnx.json"
-  ],
-  dataUrls: [
-    "https://cdn.jsdelivr.net/npm/@diffusionstudio/piper-wasm@1.0.0/build/piper_phonemize.data",
-    "https://fastly.jsdelivr.net/npm/@diffusionstudio/piper-wasm@1.0.0/build/piper_phonemize.data",
-    "https://gcore.jsdelivr.net/npm/@diffusionstudio/piper-wasm@1.0.0/build/piper_phonemize.data"
-  ],
-  phonemizeWasmUrls: [
-    "https://cdn.jsdelivr.net/npm/@diffusionstudio/piper-wasm@1.0.0/build/piper_phonemize.wasm",
-    "https://fastly.jsdelivr.net/npm/@diffusionstudio/piper-wasm@1.0.0/build/piper_phonemize.wasm",
-    "https://gcore.jsdelivr.net/npm/@diffusionstudio/piper-wasm@1.0.0/build/piper_phonemize.wasm"
-  ],
-  ortWasmBases: [
-    "https://cdnjs.cloudflare.com/ajax/libs/onnxruntime-web/1.18.0/",
-    "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.18.0/dist/",
-    "https://fastly.jsdelivr.net/npm/onnxruntime-web@1.18.0/dist/"
-  ],
-  modelBytes: 63201294,
-  dataBytes: 18077249
-};
-var engine = {
-  state: "idle", transport: null, cached: null, lastSynthMs: null,
-  pendingPlay: false, cacheChecked: false, files: null, restarts: 0,
-  phase: "", pendingSynth: 0
-};
-var audioCtx = null, currentSource = null, currentSourceIdx = -1;
-/* 预合成窗口 4 句足够隐藏合成延迟；但真正发给 Worker 的同时只有 1 句，
-   其余在主线程排队。这样 Worker 队列不会溢出丢弃请求，单句超时也从
-   真正开始合成时计时，而不是从排队时计时（慢手机上排队本身就会超时）。 */
-var synthCache = {}, synthGen = 0, LOOKAHEAD = 4;
-var synthQueue = [], activeSynth = 0, MAX_ACTIVE_SYNTH = 1;
-/* 单句合成超时基准：实际超时 = 基准 + 文本长度附加（长句多给时间），
-   超时跳过该句并重启 Worker，绝不无限等待 */
-var SYNTH_TIMEOUT_MS = 20000;
-/* 下载卡顿超时：这么久没收到新数据就换镜像源重试 */
-var DOWNLOAD_STALL_MS = 30000;
 
 function uploadTime() {
   if (!clock.playing || clock.waiting) return clock.baseVirtual;
@@ -466,855 +431,345 @@ function uploadTime() {
 }
 function currentVirtualTime() { return mode === "pregen" ? pregenTime() : uploadTime(); }
 
-function ensureAudioCtx() {
-  if (!audioCtx) {
-    var AC = window.AudioContext || window.webkitAudioContext;
-    if (!AC) throw new Error("此浏览器不支持 Web Audio，无法播放合成语音");
-    audioCtx = new AC();
-  }
-  if (audioCtx.state !== "running") {
-    var p = audioCtx.resume();
-    if (p && p.catch) p.catch(function () {});
-  }
-  return audioCtx;
-}
-document.addEventListener("visibilitychange", function () {
-  if (!document.hidden && clock.playing && engineMode === "piper" && audioCtx) {
-    ensureAudioCtx();
-  }
-});
+/* ---------- 在线语音 ----------
+   逐句用 <audio> 播放百度翻译 TTS，失败重试后切 Google translate_tts
+   兜底。跨域播放不需要 CORS。主线程只有建元素/播音频的轻活，
+   没有大模型下载、没有本地合成，手机上不会卡死。
+   调度原则：时钟按时间戳走；下一句没加载好时最多等 ONLINE_WAIT_MS，
+   超时/失败就跳句继续，绝不无限等待；音频比字幕窗口长就加速
+   （上限 1.6 倍于当前倍速）或到下一句时切断，不堆积漂移。 */
+var onlineCache = {}, onlineGen = 0, currentOnline = null;
+var ONLINE_LOOKAHEAD = 3, ONLINE_WAIT_MS = 7000, ONLINE_LOAD_TIMEOUT_MS = 6000;
+var onlineUnlocked = false;
 
-/* ---------- 引擎文件缓存（OPFS 优先，Cache API 兜底；只缓存模型文件） ---------- */
-function opfsDir(create) {
-  if (!navigator.storage || !navigator.storage.getDirectory) return Promise.reject(new Error("no OPFS"));
-  return navigator.storage.getDirectory().then(function (root) {
-    return root.getDirectoryHandle("piper-tts", { create: !!create });
+function baiduTtsUrl(text) {
+  return "https://fanyi.baidu.com/gettts?lan=zh&spd=5&source=web&text=" + encodeURIComponent(text);
+}
+function googleTtsUrl(text) {
+  return "https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=zh-CN&q=" + encodeURIComponent(text);
+}
+function setOnlineStatus(text) { $("onlineStatus").textContent = text; }
+/* 百度单次上限约 300 字、Google 约 200 字，长句按标点切成 ≤160 字的段顺序播 */
+function splitTtsText(text) {
+  var t = String(text || "").replace(/\s+/g, " ").trim();
+  if (!t) return [];
+  if (t.length <= 160) return [t];
+  var parts = t.match(/[^。！？!?；;…]+[。！？!?；;…]*/g) || [t];
+  var chunks = [], current = "";
+  parts.forEach(function (part) {
+    if ((current + part).length > 160 && current) { chunks.push(current); current = ""; }
+    while (part.length > 160) { chunks.push(part.slice(0, 160)); part = part.slice(160); }
+    current += part;
   });
+  if (current.trim()) chunks.push(current);
+  return chunks.filter(function (c) { return c.trim(); });
 }
-function cacheReadBlob(name, expectedBytes) {
-  return opfsDir(false).then(function (dir) { return dir.getFileHandle(name); })
-    .then(function (handle) { return handle.getFile(); })
-    .then(function (file) {
-      if (expectedBytes && file.size !== expectedBytes) throw new Error("cache size mismatch");
-      if (!file.size) throw new Error("cache empty");
-      return file;
-    })
-    .catch(function () {
-      if (!window.caches) return null;
-      return caches.open("piper-tts-v1").then(function (cache) {
-        return cache.match("https://piper-cache.local/" + name);
-      }).then(function (res) {
-        if (!res) return null;
-        return res.blob().then(function (blob) {
-          if (expectedBytes && blob.size !== expectedBytes) return null;
-          return blob.size ? blob : null;
-        });
-      }).catch(function () { return null; });
-    });
-}
-function cacheWriteBlob(name, blob) {
-  return opfsDir(true).then(function (dir) { return dir.getFileHandle(name, { create: true }); })
-    .then(function (handle) { return handle.createWritable(); })
-    .then(function (writable) {
-      return writable.write(blob).then(function () { return writable.close(); });
-    })
-    .then(function () { return true; })
-    .catch(function () {
-      if (!window.caches) return false;
-      return caches.open("piper-tts-v1").then(function (cache) {
-        return cache.put("https://piper-cache.local/" + name, new Response(blob));
-      }).then(function () { return true; }).catch(function () { return false; });
-    });
-}
-function checkEngineCache() {
-  if (engine.cacheChecked || engine.state !== "idle") return;
-  engine.cacheChecked = true;
-  opfsDir(false).then(function (dir) {
-    return Promise.all([
-      dir.getFileHandle("zh_CN-huayan-medium.onnx").then(function (h) { return h.getFile(); }),
-      dir.getFileHandle("piper_phonemize.data").then(function (h) { return h.getFile(); })
-    ]);
-  }).then(function (files) {
-    if (files[0].size === PIPER.modelBytes && files[1].size === PIPER.dataBytes) markEngineCached();
-  }).catch(function () {
-    /* OPFS 没命中时再看 Cache API（只查存在，不读 81MB 内容） */
-    if (!window.caches) return;
-    caches.open("piper-tts-v1").then(function (cache) {
-      return Promise.all([
-        cache.match("https://piper-cache.local/zh_CN-huayan-medium.onnx"),
-        cache.match("https://piper-cache.local/piper_phonemize.data")
-      ]);
-    }).then(function (hits) {
-      if (hits[0] && hits[1]) markEngineCached();
-    }).catch(function () {});
-  });
-}
-function markEngineCached() {
-  engine.cached = true;
-  if (engine.state === "idle") {
-    setEngineStatus("内置语音引擎：<b>已下载并缓存</b>。点「启用内置语音」或直接点播放即可，不用重复下载。");
-    $("enableEngineBtn").textContent = "启用内置语音（已缓存）";
-  }
-}
-
-/* ---------- 引擎状态 UI ---------- */
-function setEngineStatus(html) { $("engineStatus").innerHTML = html; }
-function setEngineProgress(frac) {
-  var box = $("engineProgress");
-  if (frac == null) { box.hidden = true; return; }
-  box.hidden = false;
-  $("engineProgressBar").style.width = Math.round(Math.max(0, Math.min(1, frac)) * 100) + "%";
-}
-function updateReadyStatus() {
-  if (engine.state !== "ready") return;
-  var parts = ["内置语音引擎：<b>就绪</b>（Piper 中文女声 huayan，Worker 本地合成，不卡界面）"];
-  if (engine.cached === true) parts.push("模型已缓存，下次不用重复下载");
-  else if (engine.cached === false) parts.push("此浏览器未能缓存模型，下次打开需重新下载");
-  if (engine.lastSynthMs != null) parts.push("最近合成一句耗时约 " + (engine.lastSynthMs / 1000).toFixed(1) + " 秒");
-  if (engine.pendingSynth > 0) parts.push("预合成队列 " + engine.pendingSynth + " 句");
-  if (engine.phase) parts.push(engine.phase);
-  setEngineStatus(parts.join(" · ") + "。");
-}
-function engineFail(err) {
-  engine.state = "error";
-  engine.pendingPlay = false;
-  engine.phase = "";
-  /* 清掉所有 pending 合成条目：否则重试启用后 ensurePrefetch 会以为
-     这些句还在合成中而永远跳过，时钟等一句永远不会来的语音（假死）。 */
-  clearSynthQueue(true, true);
-  setEngineProgress(null);
-  var btn = $("enableEngineBtn");
-  btn.disabled = false;
-  btn.textContent = "重试下载并启用";
-  $("testEngineBtn").disabled = true;
-  setEngineStatus("内置语音引擎：<b>启用失败</b>。");
-  var box = $("engineErr");
-  box.textContent = "内置语音没能启动：" + ((err && err.message) || err) +
-    "。可以检查网络后点「重试下载并启用」；如果还是不行，把 .srt 文件发给 Muse，我生成好语音更新进播放器。" +
-    (synth ? "也可以在上面把朗读引擎切换成系统语音试试。" : "");
-  box.hidden = false;
-  nowLine.textContent = "内置语音启用失败，看上面提示重试";
-}
-
-/* ---------- 下载：流式写缓存（不把 63MB 堆在内存里）+ 卡顿超时 + 镜像兜底 ---------- */
-function fetchWithStallTimeout(url, onChunk) {
-  var controller = window.AbortController ? new AbortController() : null;
-  var stallTimer = null;
-  function armStall() {
-    if (!controller) return;
-    clearTimeout(stallTimer);
-    stallTimer = setTimeout(function () { controller.abort(); }, DOWNLOAD_STALL_MS);
-  }
-  armStall();
-  return fetch(url, controller ? { signal: controller.signal } : undefined).then(function (res) {
-    if (!res.ok) throw new Error("下载失败（HTTP " + res.status + "）：" + url.split("/").pop());
-    if (!res.body || !res.body.getReader) {
-      return res.blob().then(function (blob) {
-        clearTimeout(stallTimer);
-        onChunk(blob, blob.size);
-        return blob.size;
-      });
-    }
-    var reader = res.body.getReader();
-    var loaded = 0;
-    function pump() {
-      armStall();
-      return reader.read().then(function (r) {
-        if (r.done) { clearTimeout(stallTimer); return loaded; }
-        /* 数据已到达就先停表：写 OPFS 慢不算下载卡住，下一块再重新计时 */
-        clearTimeout(stallTimer);
-        loaded += r.value.length;
-        return Promise.resolve(onChunk(r.value, loaded)).then(pump);
-      });
-    }
-    return pump();
-  }).catch(function (err) {
-    clearTimeout(stallTimer);
-    if (err && err.name === "AbortError") {
-      throw new Error("下载卡住超过 " + Math.round(DOWNLOAD_STALL_MS / 1000) + " 秒：" + url.split("/").pop());
-    }
-    throw err;
-  });
-}
-/* 下载一个引擎文件：优先流式写入 OPFS 再读回 File（内存峰值低），
-   不支持 OPFS 时退回内存 Blob + Cache API。urls 逐个尝试。 */
-function downloadEngineFile(name, urls, expectedBytes, onProgress) {
-  var attempt = 0;
-  function tryUrl() {
-    var url = urls[attempt];
-    var opfsWritable = null, opfsHandle = null, chunks = null;
-    function openSink() {
-      return opfsDir(true).then(function (dir) {
-        return dir.getFileHandle(name, { create: true });
-      }).then(function (handle) {
-        opfsHandle = handle;
-        return handle.createWritable();
-      }).then(function (writable) {
-        opfsWritable = writable;
-      }).catch(function () {
-        opfsWritable = null;
-        chunks = [];
-      });
-    }
-    return openSink().then(function () {
-      return fetchWithStallTimeout(url, function (chunk, loaded) {
-        onProgress(loaded, attempt);
-        if (opfsWritable) return opfsWritable.write(chunk);
-        chunks.push(chunk);
-      });
-    }).then(function (loaded) {
-      if (expectedBytes && loaded !== expectedBytes) {
-        throw new Error("下载不完整（" + loaded + " / " + expectedBytes + " 字节）：" + name);
-      }
-      if (opfsWritable) {
-        return opfsWritable.close().then(function () { return opfsHandle.getFile(); })
-          .then(function (file) { return { blob: file, cachedOk: true }; });
-      }
-      var blob = new Blob(chunks);
-      chunks = null;
-      return cacheWriteBlob(name, blob).then(function (ok) {
-        return { blob: blob, cachedOk: ok };
-      });
-    }).catch(function (err) {
-      var cleanup = opfsWritable
-        ? opfsWritable.abort().catch(function () {})
-        : Promise.resolve();
-      return cleanup.then(function () {
-        attempt++;
-        if (attempt < urls.length) {
-          setEngineStatus("下载源无响应（" + ((err && err.message) || err) + "），换镜像源重试（" +
-            (attempt + 1) + "/" + urls.length + "）…");
-          return tryUrl();
-        }
-        throw err;
-      });
-    });
-  }
-  return tryUrl();
-}
-function getEngineFile(name, urls, expectedBytes, progressBase, progressTotal) {
-  return cacheReadBlob(name, expectedBytes).then(function (cached) {
-    if (cached) {
-      setEngineProgress((progressBase + expectedBytes) / progressTotal);
-      return { blob: cached, fromCache: true, cachedOk: true };
-    }
-    var lastUiAt = 0;
-    return downloadEngineFile(name, urls, expectedBytes, function (loaded) {
-      /* 下载回调每块都触发，DOM 更新节流到 4 次/秒，避免手机主线程被刷屏拖卡 */
-      var now = Date.now();
-      if (now - lastUiAt < 250 && loaded < expectedBytes) return;
-      lastUiAt = now;
-      var frac = (progressBase + loaded) / progressTotal;
-      setEngineProgress(frac);
-      setEngineStatus("正在下载内置语音模型：<b>" + Math.round(frac * 100) + "%</b>（" +
-        ((progressBase + loaded) / 1048576).toFixed(1) + " / " + (progressTotal / 1048576).toFixed(1) +
-        " MB，另有约 11MB 运行库随后加载）。首次约 92MB，建议 Wi-Fi，请勿关闭页面。" +
-        "若长时间不动会自动重试。");
-    }).then(function (res) {
-      return { blob: res.blob, fromCache: false, cachedOk: res.cachedOk };
-    });
-  });
-}
-/* 小文件下载也要有超时：没有超时的 fetch 在弱网下能挂几分钟，
-   界面看起来就是卡死（标准化测试中实测挂满 120 秒）。 */
-function fetchWithTimeout(url, timeoutMs) {
-  if (!window.AbortController) return fetch(url);
-  var controller = new AbortController();
-  var timer = setTimeout(function () { controller.abort(); }, timeoutMs);
-  return fetch(url, { signal: controller.signal }).then(function (res) {
-    clearTimeout(timer);
-    return res;
-  }, function (err) {
-    clearTimeout(timer);
-    if (err && err.name === "AbortError") {
-      throw new Error("下载超时（" + Math.round(timeoutMs / 1000) + " 秒）：" + url.split("/").pop());
-    }
-    throw err;
-  });
-}
-function fetchConfig() {
-  function parseAndCheck(text) {
-    var cfg = JSON.parse(text);
-    if (!cfg || !cfg.audio || !cfg.audio.sample_rate || !cfg.phoneme_id_map) {
-      throw new Error("模型配置不完整");
-    }
-    return cfg;
-  }
-  return cacheReadBlob("zh_CN-huayan-medium.onnx.json", 0).then(function (cachedCfg) {
-    if (!cachedCfg) return null;
-    return cachedCfg.text().then(parseAndCheck).catch(function () {
-      return null; /* 缓存的配置损坏就重新下载，不能让重试永远卡在坏缓存上 */
-    });
-  }).then(function (cfg) {
-    if (cfg) return cfg;
-    var attempt = 0;
-    function tryUrl() {
-      setEngineStatus("正在下载模型配置（第 " + (attempt + 1) + "/" + PIPER.configUrls.length + " 次尝试）…");
-      return fetchWithTimeout(PIPER.configUrls[attempt], 20000).then(function (res) {
-        if (!res.ok) throw new Error("模型配置下载失败（HTTP " + res.status + "）");
-        return res.blob();
-      }).then(function (blob) {
-        return blob.text().then(parseAndCheck).then(function (parsed) {
-          return cacheWriteBlob("zh_CN-huayan-medium.onnx.json", blob).then(function () {
-            return parsed;
-          });
-        });
-      }).catch(function (err) {
-        attempt++;
-        if (attempt < PIPER.configUrls.length) return tryUrl();
-        throw err;
-      });
-    }
-    return tryUrl();
-  });
-}
-
-/* ---------- 合成通道：只用 Worker，主线程永不做推理（避免整页冻结） ---------- */
-function makeWorkerTransport(modelBlob, config, dataBlob, cdnIdx) {
-  return new Promise(function (resolve, reject) {
-    if (!window.Worker) { reject(new Error("此浏览器不支持 Web Worker")); return; }
-    var worker;
-    /* 把 CDN 组别传给 Worker：重试时 Worker 换一组源加载运行库，
-       而不是在同一个卡住的源上再挂一次 */
-    try { worker = new Worker("assets/piper-worker.js?cdn=" + cdnIdx); }
-    catch (e) { reject(e); return; }
-    var pending = {}, nextId = 1, ready = false, dead = false;
-    var timer = setTimeout(function () {
-      if (!ready) {
-        dead = true;
-        try { worker.terminate(); } catch (e) {}
-        reject(new Error("引擎初始化超时（运行库或模型加载卡住）"));
-      }
-    }, 75000);
-    function rejectAll(err) {
-      Object.keys(pending).forEach(function (id) {
-        pending[id].reject(err);
-        delete pending[id];
-      });
-    }
-    worker.onerror = function (e) {
-      var err = new Error("合成 Worker 出错" + (e && e.message ? "：" + e.message : ""));
-      if (!ready) { clearTimeout(timer); dead = true; reject(err); }
-      else if (!dead) {
-        dead = true;
-        rejectAll(err);
-        if (engine.transport && engine.transport._worker === worker) {
-          stopClock(false);
-          engineFail(err);
-        }
-      }
-    };
-    worker.onmessage = function (e) {
-      var msg = e.data || {};
-      if (msg.type === "ready") {
-        ready = true;
-        clearTimeout(timer);
-        resolve({
-          _worker: worker,
-          synth: function (text, lengthScale) {
-            return new Promise(function (res, rej) {
-              if (dead) { rej({ dropped: true }); return; }
-              var id = nextId++;
-              pending[id] = { resolve: res, reject: rej };
-              worker.postMessage({ type: "synth", id: id, text: text, lengthScale: lengthScale });
-            });
-          },
-          clear: function () { if (!dead) worker.postMessage({ type: "clear" }); },
-          terminate: function () {
-            dead = true;
-            clearTimeout(timer);
-            rejectAll({ dropped: true });
-            try { worker.terminate(); } catch (err) {}
-          }
-        });
-      } else if (msg.type === "init-error") {
-        clearTimeout(timer);
-        dead = true;
-        try { worker.terminate(); } catch (err) {}
-        reject(new Error(msg.message || "引擎初始化失败"));
-      } else if (msg.type === "audio" && pending[msg.id]) {
-        pending[msg.id].resolve({ pcm: msg.pcm, sampleRate: msg.sampleRate, ms: msg.ms });
-        delete pending[msg.id];
-      } else if (msg.type === "error" && pending[msg.id]) {
-        pending[msg.id].reject(new Error(msg.message || "合成失败"));
-        delete pending[msg.id];
-      } else if (msg.type === "dropped" && pending[msg.id]) {
-        pending[msg.id].reject({ dropped: true });
-        delete pending[msg.id];
-      }
-    };
-    Promise.all([modelBlob.arrayBuffer(), dataBlob.arrayBuffer()]).then(function (bufs) {
-      worker.postMessage({
-        type: "init",
-        modelBuffer: bufs[0],
-        config: config,
-        espeakData: bufs[1],
-        phonemizeWasmUrl: PIPER.phonemizeWasmUrls[Math.min(cdnIdx, PIPER.phonemizeWasmUrls.length - 1)],
-        phonemizeDataUrl: PIPER.dataUrls[0],
-        ortWasmPaths: PIPER.ortWasmBases[Math.min(cdnIdx, PIPER.ortWasmBases.length - 1)],
-        numThreads: window.crossOriginIsolated ? Math.min(4, navigator.hardwareConcurrency || 1) : 1
-      }, [bufs[0], bufs[1]]);
-    }).catch(function (err) {
-      clearTimeout(timer);
-      dead = true;
-      try { worker.terminate(); } catch (e) {}
-      reject(err);
-    });
-  });
-}
-/* 初始化 Worker，失败换一组 CDN 再试一次（最多两组，避免长时间假死） */
-function initWorkerWithRetry(modelBlob, config, dataBlob) {
-  var startedAt = Date.now();
-  var ticker = setInterval(function () {
-    if (engine.state !== "loading") { clearInterval(ticker); return; }
-    setEngineStatus("模型已就位，正在<b>初始化引擎</b>（加载运行库约 11MB + 建立模型，手机上可能要几十秒）…已等待 " +
-      Math.round((Date.now() - startedAt) / 1000) + " 秒。界面可正常操作，不要重复点击。");
-  }, 1000);
-  function attempt(cdnIdx) {
-    return makeWorkerTransport(modelBlob, config, dataBlob, cdnIdx).catch(function (err) {
-      if (cdnIdx + 1 < 2) {
-        setEngineStatus("初始化没成功（" + ((err && err.message) || err) + "），换一组运行库源重试…");
-        return attempt(cdnIdx + 1);
-      }
-      throw err;
-    });
-  }
-  return attempt(0).then(function (transport) {
-    clearInterval(ticker);
-    return transport;
-  }, function (err) {
-    clearInterval(ticker);
-    throw err;
-  });
-}
-function onEngineReady() {
-  engine.state = "ready";
-  engine.phase = "";
-  /* 新 Worker 就绪：旧的 pending 条目永远不会有结果，必须清掉重合成，
-     否则 ensurePrefetch 跳过它们、时钟无限等待（假死） */
-  clearSynthQueue(true, true);
-  var btn = $("enableEngineBtn");
-  btn.disabled = true;
-  btn.textContent = "内置语音已启用";
-  $("testEngineBtn").disabled = false;
-  updateReadyStatus();
-  if (mode === "upload" && uploadCues && uploadCues.length) {
-    ensurePrefetch(Math.max(0, clock.waiting ? clock.waitingIdx : idxAtTime(clock.baseVirtual)));
-  }
-  if (engine.pendingPlay) {
-    engine.pendingPlay = false;
-    /* 等待期间用户可能已切回预生成模式或改用系统语音，不能串播 */
-    if (mode === "upload" && engineMode === "piper") startUploadPlayback();
-  } else if (mode === "upload" && !clock.playing) {
-    nowLine.textContent = uploadCues ? "引擎就绪，点播放开始朗读" : "引擎就绪，选择 .srt 文件后点播放";
-  }
-}
-/* 合成卡死恢复：终止旧 Worker，用缓存的模型文件重建（上限 3 次） */
-function restartEngine(reason) {
-  if (!engine.files || engine.restarts >= 3) {
-    engineFail(new Error(reason + "，且自动恢复次数已用完"));
-    stopClock(false);
-    return;
-  }
-  engine.restarts++;
-  engine.state = "loading";
-  engine.phase = "引擎重启中（第 " + engine.restarts + " 次）";
-  setEngineStatus("合成卡住，正在<b>重启语音引擎</b>（" + reason + "，第 " + engine.restarts + "/3 次）…");
-  nowLine.textContent = "语音引擎重启中，稍等自动继续…";
-  if (engine.transport && engine.transport.terminate) engine.transport.terminate();
-  engine.transport = null;
-  clearSynthQueue(true, true);
-  var files = engine.files;
-  var blobs = (files.modelBlob && files.dataBlob)
-    ? Promise.resolve(files)
-    : Promise.all([
-        cacheReadBlob("zh_CN-huayan-medium.onnx", PIPER.modelBytes),
-        cacheReadBlob("piper_phonemize.data", PIPER.dataBytes)
-      ]).then(function (read) {
-        if (!read[0] || !read[1]) throw new Error("模型缓存已丢失");
-        return { modelBlob: read[0], dataBlob: read[1], config: files.config };
-      });
-  blobs.then(function (f) {
-    return initWorkerWithRetry(f.modelBlob, f.config, f.dataBlob);
-  }).then(function (transport) {
-    engine.transport = transport;
-    onEngineReady();
-    if (clock.playing && clock.waiting) tryResumeWaiting();
-  }).catch(function (err) {
-    engineFail(err);
-    stopClock(false);
-  });
-}
-
-/* 下载 92MB 之前先探活 Worker，避免下完才发现 Worker 建不起来 */
-function workerSupported() {
+/* 在用户点击手势里先播一段静音解锁媒体播放，之后定时器触发的逐句
+   play() 才不会被自动播放策略拦截 */
+function unlockOnlineAudio() {
+  if (onlineUnlocked) return;
+  onlineUnlocked = true;
   try {
-    var url = URL.createObjectURL(new Blob([""], { type: "text/javascript" }));
-    var probe = new Worker(url);
-    probe.terminate();
-    URL.revokeObjectURL(url);
-    return true;
-  } catch (e) {
-    return false;
-  }
+    var el = new Audio("data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEARKwAAIhYAQACABAAZGF0YQAAAAA=");
+    el.volume = 0;
+    var p = el.play();
+    if (p && p.catch) p.catch(function () {});
+  } catch (e) {}
 }
-function enableEngine() {
-  if (engine.state === "loading" || engine.state === "ready") return;
-  if (!window.WebAssembly) { engineFail(new Error("此浏览器不支持 WebAssembly")); return; }
-  if (!window.fetch) { engineFail(new Error("此浏览器不支持 fetch 下载")); return; }
-  if (!window.Worker || !workerSupported()) {
-    engineFail(new Error("此浏览器不支持 Web Worker，内置语音无法在不卡界面的情况下运行"));
-    return;
-  }
-  try { ensureAudioCtx(); } catch (e) { engineFail(e); return; }
-  engine.state = "loading";
-  engine.restarts = 0;
-  $("engineErr").hidden = true;
-  var btn = $("enableEngineBtn");
-  btn.disabled = true;
-  btn.textContent = "正在准备…";
-  setEngineStatus("正在检查本机缓存…");
-  setEngineProgress(0);
-  if (navigator.storage && navigator.storage.persist) {
-    var pp = navigator.storage.persist();
-    if (pp && pp.catch) pp.catch(function () {});
-  }
-  var total = PIPER.modelBytes + PIPER.dataBytes;
-  var configObj = null, cacheOk = true;
-  fetchConfig().then(function (cfg) {
-    configObj = cfg;
-    return getEngineFile("zh_CN-huayan-medium.onnx", PIPER.modelUrls, PIPER.modelBytes, 0, total);
-  }).then(function (model) {
-    cacheOk = cacheOk && model.cachedOk;
-    return getEngineFile("piper_phonemize.data", PIPER.dataUrls, PIPER.dataBytes, PIPER.modelBytes, total)
-      .then(function (data) { return { model: model, data: data }; });
-  }).then(function (files) {
-    cacheOk = cacheOk && files.data.cachedOk;
-    engine.cached = cacheOk;
-    setEngineProgress(null);
-    setEngineStatus("模型已就位，正在<b>初始化引擎</b>（加载运行库约 11MB + 建立模型，手机上可能要几十秒）…");
-    /* 缓存成功时不长期持有 81MB Blob 引用，重启时从缓存重读 */
-    engine.files = {
-      config: configObj,
-      modelBlob: cacheOk ? null : files.model.blob,
-      dataBlob: cacheOk ? null : files.data.blob
-    };
-    return initWorkerWithRetry(files.model.blob, configObj, files.data.blob);
-  }).then(function (transport) {
-    engine.transport = transport;
-    onEngineReady();
-  }).catch(engineFail);
-}
-$("enableEngineBtn").addEventListener("click", enableEngine);
-$("testEngineBtn").addEventListener("click", function () {
-  if (engine.state !== "ready") return;
-  try { ensureAudioCtx(); } catch (e) { engineFail(e); return; }
-  if (clock.playing) pauseClock();
-  var btn = $("testEngineBtn");
-  btn.disabled = true;
-  btn.textContent = "合成中…";
-  var testSettled = false;
-  var testTimer = setTimeout(function () {
-    if (testSettled) return;
-    testSettled = true;
-    btn.disabled = false;
-    btn.textContent = "试听一句";
-    var box = $("engineErr");
-    box.textContent = "试听合成超过 " + Math.round(SYNTH_TIMEOUT_MS / 1000) +
-      " 秒没有结果，引擎可能卡住了，正在自动重启；重启后可再试听。";
-    box.hidden = false;
-    restartEngine("试听合成超时");
-  }, SYNTH_TIMEOUT_MS);
-  engine.transport.synth("你好，这是内置语音引擎的试听。上传字幕后，我会按时间戳逐句朗读。", 1)
-    .then(function (res) {
-      if (testSettled) return;
-      testSettled = true;
-      clearTimeout(testTimer);
-      engine.lastSynthMs = res.ms;
-      engine.restarts = 0;
-      updateReadyStatus();
-      if (mode !== "upload" || engineMode !== "piper") {
-        btn.disabled = false;
-        btn.textContent = "试听一句";
-        return;
-      }
-      ensureAudioCtx();
-      var buffer = pcmToBuffer(res.pcm, res.sampleRate);
-      stopSource();
-      var src = audioCtx.createBufferSource();
-      src.buffer = buffer;
-      src.connect(audioCtx.destination);
-      currentSource = src;
-      currentSourceIdx = -2;
-      src.onended = function () {
-        if (currentSource === src) { currentSource = null; currentSourceIdx = -1; }
-        btn.disabled = false;
-        btn.textContent = "试听一句";
-      };
-      src.start();
-      nowLine.textContent = "试听中（合成耗时约 " + (res.ms / 1000).toFixed(1) + " 秒，语音长 " + buffer.duration.toFixed(1) + " 秒）";
-    })
-    .catch(function (err) {
-      if (testSettled) return;
-      testSettled = true;
-      clearTimeout(testTimer);
-      btn.disabled = false;
-      btn.textContent = "试听一句";
-      if (!(err && err.dropped)) {
-        var box = $("engineErr");
-        box.textContent = "试听合成失败：" + ((err && err.message) || err) + "。可以重试，或把 .srt 发给 Muse 生成语音。";
-        box.hidden = false;
-      }
-    });
-});
-
-/* ---------- 预合成队列 ---------- */
-function pcmToBuffer(pcm, sampleRate) {
-  if (!audioCtx) ensureAudioCtx();
-  var len = pcm && pcm.length ? pcm.length : Math.round(sampleRate * 0.25);
-  var buffer = audioCtx.createBuffer(1, len, sampleRate);
-  if (pcm && pcm.length) {
-    if (buffer.copyToChannel) buffer.copyToChannel(pcm, 0);
-    else buffer.getChannelData(0).set(pcm);
-  }
-  return buffer;
-}
-function dropSynthEntry(k) {
-  var entry = synthCache[k];
-  if (!entry) return;
-  /* 未派发的 pending 被移除时要同步扣减计数并出队；
-     已派发的由其 promise 落定（settle）时扣减 */
-  if (entry.state === "pending" && !entry.dispatched) {
-    engine.pendingSynth = Math.max(0, engine.pendingSynth - 1);
-    var qi = synthQueue.indexOf(Number(k));
-    if (qi >= 0) synthQueue.splice(qi, 1);
-  }
-  delete synthCache[k];
-}
-function clearSynthQueue(keepReady, keepError) {
-  synthGen++;
-  if (engine.transport) engine.transport.clear();
-  Object.keys(synthCache).forEach(function (k) {
-    var entry = synthCache[k];
-    var keep = keepReady && entry.rate === rate &&
-      (entry.state === "ready" || (keepError && entry.state === "error"));
-    if (!keep) dropSynthEntry(k);
-  });
-  synthQueue = synthQueue.filter(function (i) {
-    var entry = synthCache[i];
-    return entry && entry.state === "pending" && !entry.dispatched;
+function abortOnlineEntry(entry) {
+  entry.gen = -1;
+  (entry.els || []).forEach(function (el) {
+    if (!el) return;
+    el.oncanplay = null; el.onloadedmetadata = null; el.onerror = null; el.onended = null;
+    try { el.pause(); } catch (e) {}
+    try { el.removeAttribute("src"); el.load(); } catch (e) {}
   });
 }
-function ensurePrefetch(fromIdx) {
-  if (engineMode !== "piper" || engine.state !== "ready" || mode !== "upload") return;
+function clearOnlineCache() {
+  onlineGen++;
+  stopOnlineCurrent();
+  Object.keys(onlineCache).forEach(function (k) { abortOnlineEntry(onlineCache[k]); });
+  onlineCache = {};
+}
+function stopOnlineCurrent() {
+  if (!currentOnline) return;
+  var entry = currentOnline.entry;
+  currentOnline = null;
+  (entry.els || []).forEach(function (el) {
+    if (!el) return;
+    el.onended = null;
+    try { el.pause(); } catch (e) {}
+  });
+}
+function ensureOnlinePrefetch(fromIdx) {
+  if (mode !== "upload") return;
   var cues = activeCues();
   if (!cues.length) return;
   fromIdx = Math.max(0, fromIdx);
-  var end = Math.min(cues.length, fromIdx + LOOKAHEAD);
-  for (var i = fromIdx; i < end; i++) {
-    var entry = synthCache[i];
-    if (entry && entry.rate === rate) continue;
-    if (entry) dropSynthEntry(i);
-    requestSynth(i);
-  }
-  Object.keys(synthCache).forEach(function (k) {
-    if (Number(k) < fromIdx - 8 || Number(k) > fromIdx + LOOKAHEAD + 8) dropSynthEntry(k);
+  var end = Math.min(cues.length, fromIdx + ONLINE_LOOKAHEAD);
+  for (var i = fromIdx; i < end; i++) loadOnlineCue(i);
+  Object.keys(onlineCache).forEach(function (k) {
+    var n = Number(k);
+    if ((n < fromIdx - 2 || n > fromIdx + ONLINE_LOOKAHEAD + 8) &&
+        !(currentOnline && currentOnline.idx === n)) {
+      abortOnlineEntry(onlineCache[k]);
+      delete onlineCache[k];
+    }
   });
 }
-function requestSynth(i) {
+function loadOnlineCue(i) {
   var cues = activeCues();
-  if (!cues[i] || !engine.transport) return;
-  synthCache[i] = {
-    state: "pending", rate: rate, gen: synthGen,
-    dispatched: false, retries: 0, text: cues[i].text
+  if (!cues[i] || onlineCache[i]) return;
+  var parts = splitTtsText(cues[i].text);
+  if (!parts.length) {
+    onlineCache[i] = { state: "error", parts: [], els: [], gen: onlineGen };
+    return;
+  }
+  var entry = {
+    state: "loading", parts: parts, els: [], loadedParts: 0,
+    provider: "baidu", gen: onlineGen, totalDuration: 0, fit: 1
   };
-  engine.pendingSynth++;
-  if (synthQueue.indexOf(i) < 0) synthQueue.push(i);
-  pumpSynthQueue();
+  onlineCache[i] = entry;
+  parts.forEach(function (text, p) { loadOnlinePart(i, entry, p, 0); });
 }
-function pumpSynthQueue() {
-  while (activeSynth < MAX_ACTIVE_SYNTH && synthQueue.length) {
-    var i = synthQueue.shift();
-    var entry = synthCache[i];
-    if (!entry || entry.state !== "pending" || entry.dispatched) continue;
-    if (entry.gen !== synthGen || !engine.transport) {
-      dropSynthEntry(i);
-      continue;
-    }
-    dispatchSynth(i, entry);
-  }
-}
-function dispatchSynth(i, entry) {
-  var gen = entry.gen, r = entry.rate;
-  entry.dispatched = true;
-  activeSynth++;
-  var settled = false;
-  function settle() {
-    if (settled) return false;
-    settled = true;
-    activeSynth = Math.max(0, activeSynth - 1);
-    engine.pendingSynth = Math.max(0, engine.pendingSynth - 1);
-    pumpSynthQueue();
-    return true;
-  }
-  /* 超时从真正开始合成计时；长句按字数多给时间，上限多给 20 秒 */
-  var timeoutMs = SYNTH_TIMEOUT_MS + Math.min(20000, entry.text.length * 100);
-  var timer = setTimeout(function () {
-    if (!settle()) return;
-    if (gen !== synthGen) return;
-    /* 合成超时：跳过这一句并重启 Worker 清掉卡住的任务，时钟继续走 */
-    synthCache[i] = { state: "error", rate: r, gen: gen };
-    engine.phase = "第 " + (i + 1) + " 句合成超时已跳过";
-    setEngineStatus("第 " + (i + 1) + " 句合成超过 " + Math.round(timeoutMs / 1000) +
-      " 秒没有结果，已跳过这一句" + (engine.files ? "并重启引擎" : "") + "，播放继续。");
-    var wasWaiting = clock.waiting && clock.waitingIdx === i;
-    if (wasWaiting) clock.lastSpoken = i;
-    if (engine.files && engine.transport && engine.transport.terminate) {
-      restartEngine("第 " + (i + 1) + " 句合成超时");
-    }
-    if (wasWaiting) tryResumeWaiting();
-  }, timeoutMs);
-  engine.transport.synth(entry.text, 1 / r).then(function (res) {
-    if (!settle()) return;
+/* 尝试顺序：百度 → 百度重试 → 百度重试 → Google 兜底一次。
+   每次尝试有硬超时，失败不阻塞时钟（等待上限见 ONLINE_WAIT_MS）。 */
+function loadOnlinePart(i, entry, p, attempt) {
+  var providers = ["baidu", "baidu", "baidu", "google"];
+  var provider = providers[Math.min(attempt, providers.length - 1)];
+  var el = new Audio();
+  el.preload = "auto";
+  entry.els[p] = el;
+  var done = false;
+  var timer = setTimeout(function () { fail(); }, ONLINE_LOAD_TIMEOUT_MS);
+  function cleanup() {
     clearTimeout(timer);
-    if (gen !== synthGen) return;
-    try {
-      synthCache[i] = { state: "ready", buffer: pcmToBuffer(res.pcm, res.sampleRate), rate: r, gen: gen };
-    } catch (err) {
-      /* 转 buffer 失败也必须落到 error 状态，否则条目永久 pending、时钟无限等待 */
-      synthCache[i] = { state: "error", rate: r, gen: gen };
-      setEngineStatus("第 " + (i + 1) + " 句合成后处理失败已跳过（" + ((err && err.message) || err) + "）。");
-      if (clock.waiting && clock.waitingIdx === i) {
-        clock.lastSpoken = i;
-        tryResumeWaiting();
-      }
-      return;
-    }
-    engine.lastSynthMs = res.ms;
-    engine.restarts = 0; /* 合成恢复正常后重置自动重启额度，长播放不会攒满 */
-    if (engine.phase && engine.phase.indexOf("超时") < 0) engine.phase = "";
-    updateReadyStatus();
-    if (clock.waiting && clock.waitingIdx === i) tryResumeWaiting();
-  }).catch(function (err) {
-    if (!settle()) return;
-    clearTimeout(timer);
-    if (gen !== synthGen) return;
-    if (err && err.dropped) {
-      /* Worker 丢弃了请求（队列溢出/被 clear）：条目绝不能留在 pending，
-         否则 ensurePrefetch 永远跳过它、时钟无限等待（旧版假死根源之一）。
-         有限次重新排队，仍失败就落 error 跳过这一句。 */
-      if (entry.retries < 2 && synthCache[i] === entry) {
-        entry.retries++;
-        entry.dispatched = false;
-        engine.pendingSynth++;
-        synthQueue.unshift(i);
-        pumpSynthQueue();
-        return;
-      }
-      if (synthCache[i] !== entry) return;
-    }
-    synthCache[i] = { state: "error", rate: r, gen: gen };
-    setEngineStatus("内置语音引擎：<b>就绪</b>，但第 " + (i + 1) + " 句合成失败已跳过（" +
-      ((err && err.message) || err) + "）。");
-    if (clock.waiting && clock.waitingIdx === i) {
-      clock.lastSpoken = i;
-      tryResumeWaiting();
-    }
-  });
-}
-
-/* ---------- 播放合成音频 ---------- */
-function stopSource() {
-  if (currentSource) {
-    var s = currentSource;
-    currentSource = null;
-    currentSourceIdx = -1;
-    s.onended = null;
-    try { s.stop(); } catch (e) {}
+    el.oncanplay = null; el.onloadedmetadata = null; el.onerror = null;
   }
+  function succeed() {
+    if (done) return;
+    done = true;
+    cleanup();
+    if (entry.gen !== onlineGen || onlineCache[i] !== entry) return;
+    entry.provider = provider;
+    if (isFinite(el.duration)) entry.totalDuration += el.duration;
+    entry.loadedParts++;
+    if (entry.loadedParts >= entry.parts.length) {
+      entry.state = "ready";
+      if (clock.waiting && clock.waitingIdx === i && clock.playing) clockTick();
+    }
+  }
+  function fail() {
+    if (done) return;
+    done = true;
+    cleanup();
+    try { el.removeAttribute("src"); el.load(); } catch (e) {}
+    if (entry.gen !== onlineGen || onlineCache[i] !== entry) return;
+    if (attempt < providers.length - 1) {
+      setTimeout(function () {
+        if (entry.gen === onlineGen && onlineCache[i] === entry) {
+          loadOnlinePart(i, entry, p, attempt + 1);
+        }
+      }, 500 * (attempt + 1));
+    } else {
+      entry.state = "error";
+      if (clock.waiting && clock.waitingIdx === i && clock.playing) clockTick();
+    }
+  }
+  el.oncanplay = succeed;
+  el.onloadedmetadata = succeed;
+  el.onerror = fail;
+  el.src = provider === "baidu" ? baiduTtsUrl(entry.parts[p]) : googleTtsUrl(entry.parts[p]);
+  try { el.load(); } catch (e) { fail(); }
 }
-function playBuffer(i, buffer) {
-  stopSource();
+function playOnlineCue(i) {
+  stopOnlineCurrent();
+  var entry = onlineCache[i];
   var cues = activeCues();
-  var windowSec = ((i + 1 < cues.length ? cues[i + 1].start : cues[i].end) - cues[i].start);
+  if (!entry || entry.state !== "ready" || !cues[i]) return;
+  clock.lastSpoken = i;
+  var windowSec = (i + 1 < cues.length ? cues[i + 1].start : cues[i].end) - cues[i].start;
   if (windowSec < 0.4) windowSec = 0.4;
-  /* 时钟以 rate 倍推进，真实可用时间是 windowSec/rate，适配倍率要乘 rate */
-  var fit = buffer.duration * rate / windowSec;
-  if (fit < 1) fit = 1;
-  if (fit > 1.6) fit = 1.6;
-  var src = audioCtx.createBufferSource();
-  src.buffer = buffer;
-  src.playbackRate.value = fit;
-  src.connect(audioCtx.destination);
-  currentSource = src;
-  currentSourceIdx = i;
-  src.onended = function () {
-    if (currentSource === src) { currentSource = null; currentSourceIdx = -1; }
-    if (mode !== "upload") return;
-    if (clock.waiting) tryResumeWaiting();
-    else if (clock.playing) clockTick();
-  };
-  src.start();
-  clock.lastSpoken = i;
+  /* 音频比字幕窗口长就加速塞进窗口，上限 1.6 倍于当前倍速（绝对上限 2.5） */
+  var fit = entry.totalDuration > 0 ? entry.totalDuration * rate / windowSec : rate;
+  fit = Math.max(rate, Math.min(fit, Math.min(2.5, Math.max(1.6, rate * 1.6))));
+  entry.fit = fit;
+  currentOnline = { idx: i, entry: entry };
+  setOnlineStatus("播放中：第 " + (i + 1) + " / " + cues.length + " 句" +
+    (entry.provider === "google" ? "（百度失败，已切 Google 兜底语音）" : "（百度在线语音）") + "。");
+  playOnlinePart(i, entry, 0);
+  ensureOnlinePrefetch(i + 1);
 }
-
-/* ---------- 系统语音备选 ---------- */
-function selectedVoice() {
-  if (!synth) return null;
-  var uri = $("voiceSelect").value;
-  var voices = synth.getVoices();
-  for (var i = 0; i < voices.length; i++) if (voices[i].voiceURI === uri) return voices[i];
-  return null;
+function playOnlinePart(i, entry, p) {
+  if (!currentOnline || currentOnline.idx !== i || currentOnline.entry !== entry) return;
+  if (p >= entry.els.length) {
+    currentOnline = null;
+    if (mode === "upload" && clock.playing) clockTick();
+    return;
+  }
+  var el = entry.els[p];
+  el.playbackRate = entry.fit;
+  try { el.currentTime = 0; } catch (e) {}
+  el.onended = function () { playOnlinePart(i, entry, p + 1); };
+  el.onerror = function () { onlinePlayFailed(i, entry, "播放中断"); };
+  var pr;
+  try { pr = el.play(); } catch (e) { onlinePlayFailed(i, entry, (e && e.message) || e); return; }
+  if (pr && pr.catch) {
+    pr.catch(function (err) {
+      if (err && err.name === "NotAllowedError") {
+        /* 自动播放被拦截：停下时钟让用户再点一次播放，绝不假装在播 */
+        stopOnlineCurrent();
+        pauseClock();
+        setOnlineStatus("浏览器拦截了自动播放，请再点一次播放按钮。");
+        nowLine.textContent = "请再点一次播放按钮";
+      } else if (err && err.name === "AbortError") {
+        /* 被下一句/停止打断，属正常 */
+      } else {
+        onlinePlayFailed(i, entry, (err && err.message) || err);
+      }
+    });
+  }
 }
-function speakCue(i) {
-  if (!synth) return;
-  var cue = activeCues()[i];
-  if (!cue) return;
-  synth.cancel();
-  var u = new SpeechSynthesisUtterance(cue.text);
-  var v = selectedVoice();
-  if (v) { u.voice = v; u.lang = v.lang; } else { u.lang = "zh-CN"; }
-  u.rate = rate;
-  synth.speak(u);
-  clock.lastSpoken = i;
+function onlinePlayFailed(i, entry, why) {
+  if (currentOnline && currentOnline.entry === entry) stopOnlineCurrent();
+  /* 删掉坏条目，用户跳回这一句时会重新加载 */
+  if (onlineCache[i] === entry) delete onlineCache[i];
+  setOnlineStatus("第 " + (i + 1) + " 句语音播放失败已跳过（" + why + "），时钟继续走。");
+  if (mode === "upload" && clock.playing) clockTick();
 }
-
-/* ---------- 虚拟时钟与调度 ---------- */
-function enterWait(idx) {
+function enterWaitOnline(idx) {
   var cues = activeCues();
   clock.baseVirtual = cues[idx].start;
   clock.waiting = true;
   clock.waitingIdx = idx;
   clock.waitingSince = Date.now();
+  clock.waitingShownSec = 0;
   setCurrent(idx, true);
   updateTimes(cues[idx].start);
-  nowLine.textContent = currentSource
-    ? "等上一句播完…"
-    : "正在合成第 " + (idx + 1) + " 句…（合成跟不上时时钟暂停等它，不跳句）";
-  ensurePrefetch(idx);
+  setOnlineStatus("正在加载第 " + (idx + 1) + " 句语音…（最多等 " +
+    Math.round(ONLINE_WAIT_MS / 1000) + " 秒，超时自动跳句，点停止可退出）");
+  ensureOnlinePrefetch(idx);
 }
-function tryResumeWaiting() {
-  if (!clock.waiting || !clock.playing || currentSource) return;
+function resumeOnlineWait(i, playIt) {
   var cues = activeCues();
-  var i = clock.waitingIdx;
-  var entry = synthCache[i];
-  if (entry && entry.state === "ready" && entry.rate === rate) {
-    clock.waiting = false;
-    clock.waitingIdx = -1;
-    clock.baseVirtual = cues[i].start;
-    clock.baseReal = performance.now();
-    nowLine.textContent = cues[i].text;
-    clockTick();
-  } else if (entry && entry.state === "error") {
-    clock.waiting = false;
-    clock.waitingIdx = -1;
-    clock.baseVirtual = cues[i].start;
-    clock.baseReal = performance.now();
-    clockTick();
+  clock.waiting = false;
+  clock.waitingIdx = -1;
+  clock.baseVirtual = cues[i].start;
+  clock.baseReal = performance.now();
+  if (playIt) {
+    setCurrent(i, true);
+    playOnlineCue(i);
   } else {
-    ensurePrefetch(i);
+    clock.lastSpoken = i;
   }
+  clockTick();
 }
+function onlineTick(cues) {
+  var t = uploadTime();
+  if (clock.waiting) {
+    var wi = clock.waitingIdx;
+    var entry = onlineCache[wi];
+    var waitedMs = Date.now() - clock.waitingSince;
+    if (entry && entry.state === "ready") { resumeOnlineWait(wi, true); return; }
+    if (entry && entry.state === "error") {
+      setOnlineStatus("第 " + (wi + 1) + " 句语音加载失败（百度重试与 Google 兜底均失败）已跳过，继续下一句。");
+      resumeOnlineWait(wi, false);
+      return;
+    }
+    if (waitedMs > ONLINE_WAIT_MS) {
+      setOnlineStatus("第 " + (wi + 1) + " 句语音加载超过 " +
+        Math.round(ONLINE_WAIT_MS / 1000) + " 秒已跳过，继续下一句。");
+      resumeOnlineWait(wi, false);
+      return;
+    }
+    var waitedSec = Math.floor(waitedMs / 1000);
+    if (waitedSec >= 2 && clock.waitingShownSec !== waitedSec) {
+      clock.waitingShownSec = waitedSec;
+      setOnlineStatus("正在加载第 " + (wi + 1) + " 句语音…已等 " + waitedSec +
+        " 秒（最多等 " + Math.round(ONLINE_WAIT_MS / 1000) + " 秒，点停止可退出）");
+    }
+    ensureOnlinePrefetch(wi);
+    return;
+  }
+  var idx = idxAtTime(t);
+  setCurrent(idx, true);
+  updateTimes(Math.min(t, rangeEnd()));
+  ensureOnlinePrefetch(Math.max(idx, 0));
+  var nextIdx = clock.lastSpoken + 1;
+  /* 定时器被后台节流导致时钟跳过多个时间戳时，跳过已过期的句子直接
+     念当前句，不逐句补念堆积漂移 */
+  if (nextIdx < idx) { clock.lastSpoken = idx - 1; nextIdx = idx; }
+  if (idx >= nextIdx && nextIdx < cues.length && t >= cues[nextIdx].start) {
+    var e2 = onlineCache[nextIdx];
+    if (e2 && e2.state === "ready") {
+      setCurrent(nextIdx, true);
+      playOnlineCue(nextIdx);
+    } else if (e2 && e2.state === "error") {
+      clock.lastSpoken = nextIdx;
+      setOnlineStatus("第 " + (nextIdx + 1) + " 句语音加载失败已跳过，继续下一句。");
+    } else {
+      enterWaitOnline(nextIdx);
+      return;
+    }
+  }
+  if (t >= rangeEnd() && !currentOnline && clock.lastSpoken >= cues.length - 1) finishClock();
+}
+/* 试听在线语音：单独验证接口与出声，百度失败自动切 Google */
+$("testOnlineBtn").addEventListener("click", function () {
+  unlockOnlineAudio();
+  if (clock.playing) pauseClock();
+  stopOnlineCurrent();
+  var btn = $("testOnlineBtn");
+  btn.disabled = true;
+  btn.textContent = "试听加载中…";
+  var text = "你好，这是在线语音试听。上传字幕后，我会按时间戳逐句朗读。";
+  var providers = ["baidu", "google"];
+  var attempt = 0, settled = false;
+  function done(msg) {
+    if (settled) return;
+    settled = true;
+    btn.disabled = false;
+    btn.textContent = "试听在线语音";
+    if (msg) setOnlineStatus(msg);
+  }
+  function tryPlay() {
+    var provider = providers[attempt];
+    var el = new Audio(provider === "baidu" ? baiduTtsUrl(text) : googleTtsUrl(text));
+    var timer = setTimeout(function () { fail(); }, 8000);
+    function fail() {
+      clearTimeout(timer);
+      el.onerror = null; el.onended = null;
+      try { el.pause(); } catch (e) {}
+      attempt++;
+      if (attempt < providers.length) {
+        setOnlineStatus("百度语音试听失败，正在切 Google 兜底…");
+        tryPlay();
+      } else {
+        done("在线语音试听失败：百度与 Google 都没能出声，请检查网络后重试。");
+      }
+    }
+    el.onerror = fail;
+    /* 定时器只管加载超时，开始出声后清掉，避免播到一半误判失败 */
+    el.onplaying = function () { clearTimeout(timer); };
+    el.onended = function () {
+      clearTimeout(timer);
+      done("在线语音试听完成（" + (provider === "baidu" ? "百度" : "Google 兜底") +
+        "）。上传 .srt 后点播放即可逐句朗读；字幕文本会逐句发送到" +
+        (provider === "baidu" ? "百度翻译" : "Google") + "服务器合成。");
+    };
+    setOnlineStatus("正在试听在线语音（" + (provider === "baidu" ? "百度" : "Google 兜底") + "）…");
+    var pr = el.play();
+    if (pr && pr.catch) pr.catch(function (err) {
+      if (err && err.name === "NotAllowedError") {
+        clearTimeout(timer);
+        done("浏览器拦截了试听播放，请再点一次「试听在线语音」。");
+      } else fail();
+    });
+  }
+  tryPlay();
+});
+
+/* ---------- 虚拟时钟与调度 ---------- */
 function finishClock() {
   clock.playing = false;
   clock.waiting = false;
@@ -1323,58 +778,12 @@ function finishClock() {
   if (clock.timer) { clearInterval(clock.timer); clock.timer = null; }
   setPlayIcon(false);
   nowLine.textContent = "朗读完毕，点任意一句可重听";
+  setOnlineStatus("朗读完毕，点任意一句可重听。");
 }
 function clockTick() {
   var cues = activeCues();
   if (!cues.length || !clock.playing) return;
-  var t = uploadTime();
-  var idx = idxAtTime(t);
-  if (engineMode === "piper") {
-    /* AudioContext 被系统挂起（来电/切后台等）时主动恢复；
-       若上一句的音频源因此永远不结束，等待超时后丢弃它继续，避免死锁 */
-    if (audioCtx && audioCtx.state !== "running") ensureAudioCtx();
-    if (clock.waiting) {
-      var waitedMs = Date.now() - clock.waitingSince;
-      var waitEntry = synthCache[clock.waitingIdx];
-      /* 上一句音频比字幕窗口长太多时，时钟会被它冻住很久（长段落字幕
-         尤其明显）。下一句已合成好且已等超过 4 秒，就切掉上一句尾巴
-         按时间戳继续，避免看起来卡死。 */
-      if (currentSource && waitedMs > 4000 && waitEntry &&
-          waitEntry.state === "ready" && waitEntry.rate === rate) {
-        stopSource();
-      } else if (currentSource && waitedMs > 15000 && audioCtx && audioCtx.state !== "running") {
-        stopSource();
-      }
-      if (!currentSource && waitedMs > 3000 && engine.state === "ready") {
-        nowLine.textContent = "正在合成第 " + (clock.waitingIdx + 1) + " 句…已等 " +
-          Math.round(waitedMs / 1000) + " 秒（手机合成较慢时时钟会暂停等它，不跳句；超过 " +
-          Math.round(SYNTH_TIMEOUT_MS / 1000) + " 秒会自动跳过并重启引擎）";
-      }
-      tryResumeWaiting();
-      return;
-    }
-    setCurrent(idx, true);
-    updateTimes(Math.min(t, rangeEnd()));
-    ensurePrefetch(Math.max(idx, 0));
-    /* 下一句未念的为准：定时器被后台节流导致时钟跳过多个时间戳时，
-       逐句补念而不是跳句 */
-    var nextIdx = clock.lastSpoken + 1;
-    if (idx >= nextIdx && nextIdx < cues.length && t >= cues[nextIdx].start) {
-      var entry = synthCache[nextIdx];
-      if (currentSource) { enterWait(nextIdx); return; }
-      if (entry && entry.state === "ready" && entry.rate === rate) {
-        setCurrent(nextIdx, true);
-        playBuffer(nextIdx, entry.buffer);
-      } else if (entry && entry.state === "error") clock.lastSpoken = nextIdx;
-      else { enterWait(nextIdx); return; }
-    }
-    if (t >= rangeEnd() && !currentSource && clock.lastSpoken >= cues.length - 1) finishClock();
-  } else {
-    setCurrent(idx, true);
-    updateTimes(Math.min(t, rangeEnd()));
-    if (idx > clock.lastSpoken && idx >= 0 && t >= cues[idx].start) speakCue(idx);
-    if (t >= rangeEnd() && !(synth && synth.speaking)) finishClock();
-  }
+  onlineTick(cues);
 }
 function startClock(fromTime) {
   if (!activeCues().length) return;
@@ -1387,7 +796,7 @@ function startClock(fromTime) {
   setPlayIcon(true);
   if (clock.timer) clearInterval(clock.timer);
   clock.timer = setInterval(clockTick, 100);
-  ensurePrefetch(Math.max(0, idxAtTime(fromTime)));
+  ensureOnlinePrefetch(Math.max(0, idxAtTime(fromTime)));
   clockTick();
 }
 function pauseClock() {
@@ -1396,9 +805,8 @@ function pauseClock() {
   clock.waiting = false;
   clock.waitingIdx = -1;
   if (clock.timer) { clearInterval(clock.timer); clock.timer = null; }
-  if (engineMode === "piper") {
-    if (audioCtx && audioCtx.state === "running") { var sp = audioCtx.suspend(); if (sp && sp.catch) sp.catch(function () {}); }
-  } else if (synth) synth.cancel();
+  stopOnlineCurrent();
+  setOnlineStatus("已暂停，点播放继续朗读。");
   setPlayIcon(false);
 }
 function stopClock(resetPos) {
@@ -1409,10 +817,7 @@ function stopClock(resetPos) {
   clock.started = false;
   clock.lastSpoken = -1;
   if (clock.timer) { clearInterval(clock.timer); clock.timer = null; }
-  stopSource();
-  if (audioCtx && audioCtx.state !== "running") ensureAudioCtx();
-  if (synth) synth.cancel();
-  clearSynthQueue(true);
+  stopOnlineCurrent();
   setPlayIcon(false);
   if (resetPos !== false) {
     clock.baseVirtual = rangeStart();
@@ -1421,13 +826,13 @@ function stopClock(resetPos) {
 }
 function startUploadPlayback() {
   if (!uploadCues || !uploadCues.length) return;
-  if (engineMode === "piper") {
-    try { ensureAudioCtx(); } catch (e) { engineFail(e); return; }
-  }
+  /* 在线语音零下载零初始化：点播放只启动时钟并逐句加载音频 */
+  unlockOnlineAudio();
+  setOnlineStatus("正在准备在线语音…");
   var from = clock.started ? clock.baseVirtual : rangeStart();
   var idx = idxAtTime(from);
-  var midCuePaused = engineMode === "piper" && currentSource && currentSourceIdx === idx;
-  if (clock.started && idx >= 0 && !midCuePaused &&
+  /* 暂停在某句中间时从这句开头重念，保证听得完整 */
+  if (clock.started && idx >= 0 &&
       from > activeCues()[idx].start && from < activeCues()[idx].end) {
     from = activeCues()[idx].start;
     clock.lastSpoken = idx - 1;
@@ -1448,22 +853,9 @@ function jumpToCue(i) {
     safePlay();
     return;
   }
-  if (engineMode === "piper" && engine.state !== "ready") {
-    clock.baseVirtual = cues[i].start;
-    clock.started = true;
-    clock.lastSpoken = i - 1;
-    setCurrent(i, true);
-    updateTimes(cues[i].start);
-    engine.pendingPlay = true;
-    nowLine.textContent = "正在准备内置语音，好了从这一句开始朗读";
-    enableEngine();
-    return;
-  }
-  if (engineMode === "piper") {
-    try { ensureAudioCtx(); } catch (e) { engineFail(e); return; }
-    stopSource();
-    clearSynthQueue(true);
-  } else if (synth) synth.cancel();
+  unlockOnlineAudio();
+  stopOnlineCurrent();
+  ensureOnlinePrefetch(i);
   clock.lastSpoken = i - 1;
   startClock(cues[i].start);
 }
@@ -1478,17 +870,14 @@ playBtn.addEventListener("click", function () {
     return;
   }
   if (clock.playing) { pauseClock(); return; }
-  if (engineMode === "piper" && engine.state !== "ready") {
-    engine.pendingPlay = true;
-    nowLine.textContent = engine.state === "loading"
-      ? "内置语音准备中，好了自动开始朗读"
-      : "正在准备内置语音（首次需下载约 92MB），好了自动开始朗读";
-    enableEngine();
-    return;
-  }
   startUploadPlayback();
 });
-stopBtn.addEventListener("click", function () { if (mode === "upload") stopClock(true); });
+stopBtn.addEventListener("click", function () {
+  if (mode !== "upload") return;
+  stopClock(true);
+  nowLine.textContent = "已停止，点播放可重新开始";
+  setOnlineStatus("已停止，点播放可重新开始朗读。");
+});
 $("prevBtn").addEventListener("click", function () {
   jumpToCue(Math.max(0, idxAtTime(currentVirtualTime()) - 1));
 });
@@ -1514,17 +903,15 @@ seek.addEventListener("change", function () {
     return;
   }
   var idx = Math.max(0, idxAtTime(t));
-  if (engineMode === "piper") t = cues[idx].start;
-  stopSource();
-  if (synth) synth.cancel();
-  clearSynthQueue(true);
+  t = cues[idx].start;
+  stopOnlineCurrent();
   clock.lastSpoken = idx - 1;
   if (clock.playing) startClock(t);
   else {
     clock.baseVirtual = t;
     clock.started = true;
     updateTimes(t);
-    ensurePrefetch(idx);
+    ensureOnlinePrefetch(idx);
   }
 });
 $("speeds").addEventListener("click", function (e) {
@@ -1538,53 +925,18 @@ $("speeds").addEventListener("click", function (e) {
     audio.playbackRate = rate;
     return;
   }
-  if (engineMode === "piper") {
-    clearSynthQueue(false);
-    if (activeCues().length && (clock.playing || clock.started)) {
-      /* 播放中或暂停中途改倍速：当前句按新倍速重新合成朗读 */
-      var idx = Math.max(0, idxAtTime(uploadTime()));
-      stopSource();
-      clock.lastSpoken = idx - 1;
-      if (clock.playing) startClock(activeCues()[idx].start);
-      else {
-        clock.baseVirtual = activeCues()[idx].start;
-        updateTimes(clock.baseVirtual);
-        ensurePrefetch(idx);
-      }
-    }
-  } else if (clock.playing) {
-    var sidx = idxAtTime(uploadTime());
-    if (sidx >= 0) { clock.lastSpoken = sidx - 1; startClock(activeCues()[sidx].start); }
+  /* 在线音频倍速在播放时按 fit 计算，改倍速只需重念当前句 */
+  if (clock.playing) {
+    var oidx = idxAtTime(uploadTime());
+    stopOnlineCurrent();
+    if (oidx >= 0) { clock.lastSpoken = oidx - 1; startClock(activeCues()[oidx].start); }
     else startClock(uploadTime());
-  }
-});
-
-/* 引擎选择 */
-function applyEngineMode() {
-  var piperMode = engineMode === "piper";
-  $("engineBox").hidden = !piperMode;
-  $("voiceRow").hidden = piperMode;
-  $("uploadHint").textContent = piperMode
-    ? "内置引擎在手机本地合成，不依赖系统语音包。播放时会提前合成后面 4 句排队；合成跟不上时时钟会暂停等它，不跳句。单句合成超时会自动跳过并重启引擎，不会一直卡住。"
-    : "系统语音朗读：到每句的时间戳时开始念这一句，上一句没念完会被新句打断。";
-  if (!piperMode) refreshVoices();
-  else $("voiceWarn").hidden = true;
-}
-$("engineSelect").addEventListener("change", function () {
-  engine.pendingPlay = false;
-  stopClock(true);
-  engineMode = this.value;
-  applyEngineMode();
-  if (mode === "upload") {
-    nowLine.textContent = uploadCues ? "点播放开始朗读，或点任意一句跳转" : "先选择一个 .srt 文件";
-    if (engineMode === "piper") checkEngineCache();
   }
 });
 
 /* 模式切换 */
 function switchMode(next) {
   if (next === mode) return;
-  engine.pendingPlay = false;
   audio.pause();
   stopClock(true);
   mode = next;
@@ -1594,7 +946,7 @@ function switchMode(next) {
   stopBtn.hidden = mode !== "upload";
   $("introText").textContent = mode === "pregen"
     ? "默认是《什么是涌现？》预生成语音，时间戳与原视频对齐（从 00:26 开始）。点任意一句即可跳转播放。"
-    : "上传任意 .srt 字幕，按它自己的时间戳用内置 Piper 中文语音逐句朗读，不依赖系统语音包。点任意一句可跳转。";
+    : "上传任意 .srt 字幕，按它自己的时间戳用在线语音逐句朗读（文本逐句发送到百度翻译服务器合成）。点任意一句可跳转。";
   $("listTitle").textContent = mode === "pregen" ? "字幕（点一句跳转）" : (uploadName || "字幕（点一句跳转）");
   setPlayIcon(false);
   renderCues();
@@ -1606,8 +958,6 @@ function switchMode(next) {
   } else {
     clock.baseVirtual = rangeStart();
     updateTimes(rangeStart());
-    applyEngineMode();
-    checkEngineCache();
     nowLine.textContent = uploadCues
       ? "点播放开始朗读，或点任意一句跳转"
       : "先选择一个 .srt 文件";
@@ -1617,7 +967,7 @@ $("tabPregen").addEventListener("click", function () { switchMode("pregen"); });
 $("tabUpload").addEventListener("click", function () { switchMode("upload"); });
 
 /* 上传与解析：中文 SRT 常见 UTF-8 / GBK / UTF-16 三种编码，逐个识别，
-   避免 GBK 文件读成乱码后合成一堆错误发音 */
+   避免 GBK 文件读成乱码后念错 */
 function decodeSubtitle(buffer) {
   var bytes = new Uint8Array(buffer);
   if (bytes.length >= 2 && bytes[0] === 0xff && bytes[1] === 0xfe) {
@@ -1636,6 +986,13 @@ $("fileInput").addEventListener("change", function () {
   var file = this.files && this.files[0];
   this.value = ""; /* 清空后同一文件可以再次选择触发 change */
   if (!file) return;
+  if (file.size > 8 * 1024 * 1024) {
+    var bigErr = $("parseErr");
+    bigErr.textContent = "「" + file.name + "」有 " + (file.size / 1048576).toFixed(1) +
+      "MB，不像 SRT 字幕文件（正常字幕只有几十 KB）。为避免页面卡死，已停止读取，请确认选对了文件。";
+    bigErr.hidden = false;
+    return;
+  }
   var reader = new FileReader();
   reader.onload = function () {
     var cues = parseSRT(decodeSubtitle(reader.result));
@@ -1647,7 +1004,7 @@ $("fileInput").addEventListener("change", function () {
     }
     err.hidden = true;
     stopClock(true);
-    clearSynthQueue(false);
+    clearOnlineCache();
     uploadCues = cues;
     uploadName = file.name;
     $("fileMeta").innerHTML = "";
@@ -1655,18 +1012,15 @@ $("fileInput").addEventListener("change", function () {
     $("fileMeta").appendChild(b);
     $("fileMeta").appendChild(document.createTextNode(
       " · " + cues.length + " 句 · " + fmt(cues[0].start) + "–" + fmt(cues[cues.length - 1].end) +
-      (engineMode === "piper" && engine.state !== "ready"
-        ? "，点播放开始（首次会先下载内置语音）。"
-        : "，点播放开始朗读。")));
+      "，点播放开始朗读。"));
     $("listTitle").textContent = file.name;
     clock.baseVirtual = cues[0].start;
     renderCues();
     document.querySelector(".wrap").scrollTop = 0;
     updateTimes(cues[0].start);
-    ensurePrefetch(0);
-    nowLine.textContent = engineMode === "piper" && engine.state !== "ready"
-      ? "已载入，点播放开始（首次需下载内置语音）"
-      : "已载入，点播放开始朗读";
+    ensureOnlinePrefetch(0);
+    setOnlineStatus("解析完成：共 " + cues.length + " 句，正在预加载前几句语音，点播放开始朗读。");
+    nowLine.textContent = "已载入，点播放开始朗读";
   };
   reader.onerror = function () {
     var err = $("parseErr");
@@ -1676,38 +1030,23 @@ $("fileInput").addEventListener("change", function () {
   reader.readAsArrayBuffer(file);
 });
 
-/* 系统语音列表（备选） */
-function refreshVoices() {
-  var sel = $("voiceSelect");
-  if (!synth) {
-    sel.innerHTML = "<option value=''>此浏览器不支持系统语音</option>";
-    $("voiceWarn").hidden = engineMode !== "system";
-    return;
-  }
-  var zh = synth.getVoices().filter(function (v) { return /^zh/i.test(v.lang); });
-  var prev = sel.value;
-  sel.innerHTML = "";
-  if (!zh.length) {
-    sel.innerHTML = "<option value=''>（无中文语音，用系统默认）</option>";
-    $("voiceWarn").hidden = engineMode !== "system";
-    return;
-  }
-  $("voiceWarn").hidden = true;
-  zh.forEach(function (v) {
-    var o = document.createElement("option");
-    o.value = v.voiceURI;
-    o.textContent = v.name + "（" + v.lang + "）";
-    sel.appendChild(o);
-  });
-  if (prev) sel.value = prev;
-}
-if (!synth) {
-  var systemOpt = $("engineSelect").querySelector("option[value='system']");
-  systemOpt.disabled = true;
-  systemOpt.textContent = "系统语音（此浏览器不支持）";
-}
-if (synth) { refreshVoices(); synth.onvoiceschanged = refreshVoices; }
-applyEngineMode();
+/* 静默清理旧版遗留的本地语音模型缓存，释放手机空间。
+   只删旧缓存目录/缓存名，失败不阻塞、不报错、不打扰用户。 */
+(function cleanupLegacyCache() {
+  try {
+    if (window.caches && caches.delete) {
+      var cp = caches.delete("piper-tts-v1");
+      if (cp && cp.catch) cp.catch(function () {});
+    }
+  } catch (e) {}
+  try {
+    if (navigator.storage && navigator.storage.getDirectory) {
+      navigator.storage.getDirectory().then(function (root) {
+        return root.removeEntry("piper-tts", { recursive: true });
+      }).catch(function () {});
+    }
+  } catch (e) {}
+})();
 
 /* 初始化 */
 renderCues();
