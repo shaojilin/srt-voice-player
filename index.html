@@ -61,7 +61,7 @@
   .notice.err{background:var(--err-bg); color:var(--err-ink)}
   .notice[hidden]{display:none}
   .hint{font-size:13px; color:var(--muted); margin-top:10px}
-  .online-box{margin-top:14px; border:1px solid var(--line); border-radius:12px; padding:12px; background:var(--surface2)}
+  .online-box{margin:0 0 14px; border:1px solid var(--line); border-radius:12px; padding:12px; background:var(--surface2)}
   .online-box[hidden]{display:none}
   .online-status{font-size:14px; line-height:1.5; word-break:break-word}
   .online-status b{color:var(--accent)}
@@ -141,15 +141,15 @@
   </div>
 
   <section class="panel" id="uploadPanel" hidden>
-    <label class="upload-btn" for="fileInput">选择 .srt 字幕文件</label>
-    <input id="fileInput" type="file" accept=".srt,text/plain" hidden>
-    <div class="file-meta" id="fileMeta">还没有选择文件。上传后会按字幕里的时间戳逐句朗读。</div>
     <div class="online-box" id="onlineBox">
-      <div class="online-status" id="onlineStatus">在线语音：<b>无需下载</b>，上传字幕后点播放即逐句朗读。字幕文本会逐句发送到百度翻译服务器合成语音（失败时自动切 Google 兜底），敏感内容请勿上传。</div>
+      <div class="online-status" id="onlineStatus">在线语音：<b>无需下载</b>。点播放即表示同意把字幕文本逐句发送到百度翻译服务器合成语音（失败时自动切 Google 兜底）；点播放之前不会发送任何字幕文本。敏感内容请勿上传。</div>
       <div class="online-btns">
         <button id="testOnlineBtn" type="button" class="secondary">试听在线语音</button>
       </div>
     </div>
+    <label class="upload-btn" for="fileInput">选择 .srt 字幕文件</label>
+    <input id="fileInput" type="file" accept=".srt,text/plain" hidden>
+    <div class="file-meta" id="fileMeta">还没有选择文件。上传后会按字幕里的时间戳逐句朗读。</div>
     <div class="notice err" id="parseErr" hidden></div>
     <p class="hint" id="uploadHint">在线语音逐句合成：播放时提前加载后面 3 句，单句加载失败会自动重试并切 Google 兜底，仍失败就跳过这一句、时钟继续走，不会卡住。需要联网。</p>
   </section>
@@ -441,6 +441,9 @@ function currentVirtualTime() { return mode === "pregen" ? pregenTime() : upload
 var onlineCache = {}, onlineGen = 0, currentOnline = null;
 var ONLINE_LOOKAHEAD = 3, ONLINE_WAIT_MS = 7000, ONLINE_LOAD_TIMEOUT_MS = 6000;
 var onlineUnlocked = false;
+/* 同意门：用户点播放/点句/试听之前，绝不把字幕文本发给在线语音服务，
+   也不做任何预加载；界面在上传按钮上方已明示接收方（百度/Google） */
+var onlineConsented = false;
 
 function baiduTtsUrl(text) {
   return "https://fanyi.baidu.com/gettts?lan=zh&spd=5&source=web&text=" + encodeURIComponent(text);
@@ -467,6 +470,7 @@ function splitTtsText(text) {
 /* 在用户点击手势里先播一段静音解锁媒体播放，之后定时器触发的逐句
    play() 才不会被自动播放策略拦截 */
 function unlockOnlineAudio() {
+  onlineConsented = true; /* 只从播放/点句/试听的点击处理里调用 */
   if (onlineUnlocked) return;
   onlineUnlocked = true;
   try {
@@ -502,7 +506,7 @@ function stopOnlineCurrent() {
   });
 }
 function ensureOnlinePrefetch(fromIdx) {
-  if (mode !== "upload") return;
+  if (mode !== "upload" || !onlineConsented) return;
   var cues = activeCues();
   if (!cues.length) return;
   fromIdx = Math.max(0, fromIdx);
@@ -1018,8 +1022,8 @@ $("fileInput").addEventListener("change", function () {
     renderCues();
     document.querySelector(".wrap").scrollTop = 0;
     updateTimes(cues[0].start);
-    ensureOnlinePrefetch(0);
-    setOnlineStatus("解析完成：共 " + cues.length + " 句，正在预加载前几句语音，点播放开始朗读。");
+    /* 上传后不预加载：点播放同意后才逐句发送文本合成 */
+    setOnlineStatus("解析完成：共 " + cues.length + " 句。点播放开始朗读（播放时逐句发送文本到百度翻译合成，失败切 Google）。");
     nowLine.textContent = "已载入，点播放开始朗读";
   };
   reader.onerror = function () {
